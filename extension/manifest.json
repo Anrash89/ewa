@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Десятка — комментарии Instagram и Telegram",
-  "version": "4.0.0",
+  "version": "4.3.0",
   "description": "Собирает комментарии Instagram и открытых Telegram-каналов в Excel для розыгрыша на anrash89.github.io/ewa/. База остаётся в вашем браузере.",
   "permissions": [
     "scripting",
@@ -9,7 +9,8 @@
   ],
   "host_permissions": [
     "https://www.instagram.com/*",
-    "https://t.me/*"
+    "https://t.me/*",
+    "https://web.telegram.org/*"
   ],
   "background": {
     "service_worker": "background.js"

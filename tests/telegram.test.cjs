@@ -67,3 +67,18 @@ test('Telegram winner and rolling labels use the person, and never fabricate Ins
  R.draw(ctx,1080,1920,{winners:[p],rolling:[p]},{phase:'spin',index:0,progress:1});assert.ok(labels.includes('Анна'));assert.equal(labels.some(s=>s.includes('@Анна')),false);
  R.draw(ctx,1080,1920,{winners:[p]},{phase:'winner',index:0});assert.ok(labels.includes('Telegram · ID 1001'));assert.equal(labels.some(s=>s.includes('instagram.com')),false);
 });
+test('Repeated Telegram pages repair missing authors without duplicating comments or erasing an earlier reliable identity',()=>{
+ const old={platform:'telegram',id:'telegram:ewaproduct/5916:101',key:'telegram:unresolved:ewaproduct/5916:101',user:'Автор без имени',displayName:'',username:'',authorId:'',identityStatus:'unresolved',text:'Заявка ID 309286',row:2};
+ const c={meta:TG.post('https://t.me/ewaproduct/5916'),includeReplies:true,pages:1,total:1,telegramCursor:'200'};
+ const next={...old,displayName:'Ольга',authorId:'9001'};
+ const result=TG.applyPage(c,[old],{items:[next],cursor:'101',peerId:'1234'});
+ assert.equal(result.items.length,1);assert.equal(result.items[0].authorId,'9001');assert.equal(result.items[0].displayName,'Ольга');assert.equal(result.items[0].key,'telegram:id:9001');assert.equal(result.items[0].text,old.text);assert.equal(result.collection.telegramPeerId,'1234');assert.equal(C.validParticipant(result.items[0]),true);
+ assert.equal(TG.mergeAuthor(result.items[0],old).authorId,'9001');assert.equal(TG.mergeAuthor(result.items[0],old).displayName,'Ольга');assert.throws(()=>TG.mergeAuthor(result.items[0],{authorId:'9002'}));
+});
+test('Telegram Web repairs only exact saved message IDs, preserves comments and keeps same-name senders distinct',()=>{
+ const c={meta:TG.post('https://t.me/ewaproduct/5916')};
+ const items=[101,102,103].map(id=>({platform:'telegram',id:'telegram:ewaproduct/5916:'+id,key:'unresolved:'+id,identityStatus:'unresolved',text:'Макарова Елена ID 309286',row:id-99}));
+ const rows=[{messageId:'101',authorId:'9001',displayName:'Елена'},{messageId:'102',authorId:'9002',displayName:'Елена'},{messageId:'103',authorId:'-1009003',displayName:'Канал'},{messageId:'999',authorId:'9004',displayName:'Не участник'}];
+ const r=TG.applyWebAuthors(items,rows,c);assert.equal(r.items.length,3);assert.equal(r.matched,3);assert.equal(r.unresolved,1);assert.equal(r.items[0].authorId,'9001');assert.equal(r.items[1].authorId,'9002');assert.notEqual(r.items[0].key,r.items[1].key);assert.equal(r.items[2].authorId,'');assert.equal(items[0].authorId,undefined);assert.equal(r.items[0].text,items[0].text);
+ const wb=S.createWorkbook(XLSX,r.items,c),out=XLSX.utils.sheet_to_json(wb.Sheets['Комментарии'],{header:1,defval:''});assert.equal(out[1][1],'Елена');assert.equal(out[1][10],'9001');assert.equal(out[1][3],items[0].text);
+});

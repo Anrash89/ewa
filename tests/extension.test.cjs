@@ -25,7 +25,7 @@ test('Rate limits and login/checkpoint challenges stop without retry or claiming
 test('Other projects on the same GitHub origin and embedded frames cannot use the extension',async()=>{
  const h=harness();
  for(const url of ['https://evil.test/','https://anrash89.github.io/other/','https://anrash89.github.io/ewa-evil/','http://anrash89.github.io/ewa/'])assert.equal((await h.send('ping',{}, {...h.sender,url})).ok,false);
- assert.equal((await h.send('ping',{}, {...h.sender,frameId:1})).ok,false);assert.equal((await h.send('ping')).version,'4.0.0');
+ assert.equal((await h.send('ping',{}, {...h.sender,frameId:1})).ok,false);assert.equal((await h.send('ping')).version,'4.3.0');
 });
 test('Only the post and Instagram tab opened by this studio tab can be read',async()=>{
  const h=harness();assert.equal((await h.send('page',{tabId:42,mediaId:'17314053'})).ok,false);
@@ -41,4 +41,16 @@ test('Telegram uses the selected public discussion and keeps its cursor scoped t
  assert.equal((await h.send('open',{url:'https://t.me/sample_channel/123'})).ok,true);
  const result=await h.send('page',{tabId:42,mediaId:'123',cursor:'99'});assert.equal(result.ok,true);assert.equal(received.session.platform,'telegram');assert.equal(received.session.url,'https://t.me/sample_channel/123');assert.equal(received.cursor,'99');
  assert.equal((await h.send('page',{tabId:42,mediaId:'999',cursor:'99'})).ok,false);
+});
+
+test('Telegram Web opens only the discussion verified by its public widget and pins the reader to the studio tab',async()=>{
+ const T=require('../extension/telegram.js'),h=harness();let target,params;
+ h.box.TelegramTransport={post:T.post,page:async session=>{session.telegramContext={peer:'c1234_public',top_msg_id:'99'};return{ok:true}}};
+ h.box.TelegramWeb={read:()=>{}};
+ h.box.chrome.tabs.create=async p=>{target=p.url;return{id:50}};
+ h.box.chrome.scripting.executeScript=async p=>{params=p;return[{result:{ok:true,rows:[]}}]};
+ const result=await h.send('web-open',{url:'https://t.me/sample_channel/123',peerId:'attacker'});assert.equal(result.ok,true);assert.equal(result.peerId,'1234');assert.equal(result.topId,'99');assert.equal(new URL(target).origin,'https://web.telegram.org');assert.equal(new URL(target).hash,'#-1000000001234_99');
+ assert.equal((await h.send('web-page',{tabId:51,direction:'up'})).ok,false);
+ assert.equal((await h.send('web-page',{tabId:50,direction:'up'},{...h.sender,tab:{id:6}})).ok,false);
+ assert.equal((await h.send('web-page',{tabId:50,direction:'up'})).ok,true);assert.equal(params.world,'ISOLATED');assert.equal(params.args[0].peerId,'1234');assert.equal(params.args[0].topId,'99');
 });

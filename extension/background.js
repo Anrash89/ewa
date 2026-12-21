@@ -1,6 +1,6 @@
 'use strict';
-if(typeof importScripts==='function')importScripts('telegram.js');
-const VERSION='4.0.0',STUDIO='https://anrash89.github.io/ewa/';
+if(typeof importScripts==='function')importScripts('telegram.js','telegram-web.js');
+const VERSION='4.3.0',STUDIO='https://anrash89.github.io/ewa/';
 function trusted(sender){try{const u=new URL(sender.url);return sender.frameId===0&&Number.isInteger(sender.tab?.id)&&u.origin==='https://anrash89.github.io'&&u.pathname.startsWith('/ewa/')}catch{return false}}
 function safePost(value){
  const u=new URL(value);
@@ -49,6 +49,26 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
  if(msg?.action==='ping'){respond({ok:true,version:VERSION});return;}
  (async()=>{
   const p=msg?.payload||{},key='ewa-session:'+sender.tab.id;
+  if(msg.action==='web-open'){
+   const post=TelegramTransport.post(p.url);
+   let session=(await chrome.storage.session.get(key))[key];
+   if(session?.platform!=='telegram'||session.url!==post.url||!session.telegramContext){session={...post};await TelegramTransport.page(session);}
+   const c=session.telegramContext,peerId=c.peer.match(/^c([1-9]\d{0,14})(?:_|$)/)?.[1];
+   if(!peerId)throw Error('Не удалось определить ID публичной группы обсуждения Telegram.');
+   const chatId=(-(1000000000000n+BigInt(peerId))).toString(),target='https://web.telegram.org/a/?ewa_reader='+Date.now()+'#'+chatId+'_'+c.top_msg_id;
+   const tabs=await chrome.tabs.query({url:'https://web.telegram.org/a/*'});
+   if(tabs.length>1)throw Error('Оставьте одну вкладку Telegram Web A, чтобы выбрать нужный аккаунт. Затем повторите чтение.');
+   const tab=tabs[0]?await chrome.tabs.update(tabs[0].id,{url:target,active:false}):await chrome.tabs.create({url:target,active:false});
+   await chrome.storage.session.set({[key]:session,[key+':web']:{tabId:tab.id,peerId,topId:c.top_msg_id}});
+   await waitForTab(tab.id);return{ok:true,tabId:tab.id,peerId,topId:c.top_msg_id};
+  }
+  if(msg.action==='web-page'){
+   const ws=(await chrome.storage.session.get(key+':web'))[key+':web'];
+   if(!ws||ws.tabId!==p.tabId)throw Error('Сначала нажмите «Прочитать авторов из Telegram Web A».');
+   if(!['up','down'].includes(p.direction))throw Error('Неверное направление чтения Telegram.');
+   const result=await chrome.scripting.executeScript({target:{tabId:ws.tabId},world:'ISOLATED',func:TelegramWeb.read,args:[{peerId:ws.peerId,topId:ws.topId,direction:p.direction}]});
+   return result[0]?.result||{ok:false,error:'Не удалось прочитать авторов Telegram Web.'};
+  }
   if(msg.action==='open'){
    const telegram=/^https:\/\/(?:t\.me|www\.t\.me|telegram\.me)\//i.test(p.url||''),post=telegram?TelegramTransport.post(p.url):{...safePost(p.url),platform:'instagram'};
    const targetUrl=post.widgetUrl||post.url,tabs=await chrome.tabs.query({url:telegram?'https://t.me/*':'https://www.instagram.com/*'});
