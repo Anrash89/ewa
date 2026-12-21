@@ -7,9 +7,37 @@ test('Telegram post links normalize to one public thread and reject private chat
 test('Telegram pages merge idempotently; repeated/backwards cursors never lose the saved state',()=>{
  let c={meta:TG.post('https://t.me/my_channel/123'),includeReplies:true,pages:0,total:0,status:'running'},items=[];
  const a={platform:'telegram',id:'telegram:my_channel/123:100',user:'anna',username:'anna',key:'telegram:user:anna',text:'one'};
- ({collection:c,items}=TG.applyPage(c,items,{items:[a],cursor:'100',total:3,topId:'9'}));assert.equal(c.telegramTopId,'9');
+ ({collection:c,items}=TG.applyPage(c,items,{items:[a],cursor:'100',total:2,topId:'9'}));assert.equal(c.telegramTopId,'9');
  const snap=JSON.stringify({c,items});assert.throws(()=>TG.applyPage(c,items,{items:[],cursor:'100'}));assert.equal(JSON.stringify({c,items}),snap);
- ({collection:c,items}=TG.applyPage(c,items,{items:[a,{...a,id:'telegram:my_channel/123:99'}],cursor:''}));assert.equal(items.length,2);assert.equal(c.status,'done');assert.deepEqual(items.map(p=>p.row),[2,3]);
+ ({collection:c,items}=TG.applyPage(c,items,{items:[a,{...a,id:'telegram:my_channel/123:99'}],cursor:''}));assert.equal(items.length,2);assert.equal(c.status,'running');
+ ({collection:c,items}=TG.applyPage(c,items,{items:[],cursor:'',exhausted:true}));assert.equal(c.status,'done');assert.deepEqual(items.map(p=>p.row),[2,3]);
+});
+test('95 initial comments without a more control continue through all 403, including overlapping pages',()=>{
+ const all=Array.from({length:403},(_,i)=>({platform:'telegram',id:'telegram:ewaproduct/5916:'+(1001+i),user:'author_'+i,username:'author_'+i,key:'telegram:user:author_'+i,text:'Комментарий '+i,isReply:i%4===0}));
+ let c={meta:TG.post('https://t.me/ewaproduct/5916'),includeReplies:true,pages:0,total:0,status:'running'},items=[];
+ ({collection:c,items}=TG.applyPage(c,items,{items:all.slice(-95),cursor:'1404',total:403}));
+ assert.equal(items.length,95);assert.equal(c.status,'running');
+ for(let safety=0;safety<20;safety++){
+  const page=all.filter(p=>BigInt(p.id.split(':').at(-1))<BigInt(c.telegramCursor)).slice(-50);
+  ({collection:c,items}=TG.applyPage(c,items,{items:page,cursor:'',total:403,exhausted:!page.length}));
+  if(c.status==='done'||c.status==='partial')break;
+ }
+ assert.equal(c.status,'done');assert.equal(items.length,403);assert.equal(c.telegramReadCount,403);assert.equal(c.completeness,'matches_counter');assert.equal(new Set(items.map(p=>p.id)).size,403);assert.ok(c.pages>2);
+});
+test('An exhausted API with 95 out of 403 is explicitly partial, never a successful completed export',()=>{
+ const items=Array.from({length:95},(_,i)=>({platform:'telegram',id:'tg:'+i,user:'u'+i}));
+ const {collection:c,items:retained}=TG.applyPage({meta:TG.post('https://t.me/ewaproduct/5916'),includeReplies:true,pages:1,total:403,status:'running',telegramCursor:'100'},items,{items:[],cursor:'',exhausted:true});
+ assert.equal(c.status,'partial');assert.equal(c.completeness,'partial');assert.equal(retained.length,95);assert.match(c.lastError,/95 из 403/);assert.equal(c.finishedAt,undefined);
+});
+test('Legacy falsely completed Telegram exports can resume without deleting any of the 95 saved rows',()=>{
+ const items=Array.from({length:95},(_,i)=>({id:'tg:'+i})),old={meta:TG.post('https://t.me/ewaproduct/5916'),includeReplies:true,pages:1,total:403,status:'done',finishedAt:'old',telegramSeen:['old']};
+ const fixed=TG.recover(old,items);assert.equal(fixed.status,'paused');assert.equal(fixed.telegramCursor,'');assert.equal(fixed.finishedAt,undefined);assert.equal(fixed.telegramReadCount,95);assert.equal(old.status,'done');assert.equal(items.length,95);
+});
+test('Completeness counts all fetched Telegram replies even when the file intentionally excludes nested replies',()=>{
+ const page=Array.from({length:8},(_,i)=>({platform:'telegram',id:'tg:'+(i+1),isReply:i%2===0}));
+ let result=TG.applyPage({meta:TG.post('https://t.me/ewaproduct/5916'),includeReplies:false,pages:0,total:8,status:'running'},[],{items:page,cursor:'1'});
+ result=TG.applyPage(result.collection,result.items,{items:[],cursor:'',exhausted:true});
+ assert.equal(result.collection.status,'done');assert.equal(result.collection.telegramReadCount,8);assert.equal(result.items.length,4);
 });
 test('The same Excel exports and imports both platforms; equal Telegram names with distinct IDs never merge',()=>{
  const items=[{platform:'telegram',user:'Анна',username:'',displayName:'Анна',authorId:'1001',identityStatus:'identified',key:'telegram:id:1001',text:'Участвую',id:'tg:1',url:'https://t.me/channel/1?comment=100',row:2},{platform:'telegram',user:'Анна',username:'',displayName:'Анна',authorId:'1002',identityStatus:'identified',key:'telegram:id:1002',text:'=Текст, а не формула',id:'tg:2',row:3},{platform:'telegram',user:'anna',username:'anna',displayName:'Анна',authorId:'1003',key:'telegram:id:1003',text:'Telegram',id:'shared',row:4},{user:'anna',displayName:'Анна',key:'anna',text:'Instagram',id:'shared',row:5}];

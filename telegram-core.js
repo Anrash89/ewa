@@ -13,8 +13,8 @@ function readWidget(html,meta,initial=true,Parser=root.DOMParser){
  const form=doc.querySelector('form.js-new_message_form');
  if(initial&&!form)throw Error('У публикации нет доступного публичного обсуждения или Telegram не отдал комментарии. Закрытые каналы этим сборщиком не поддерживаются.');
  const topId=form?.querySelector('input[name="top_msg_id"]')?.getAttribute('value')||meta.telegramTopId||'';
- const cursorNode=doc.querySelector('.js-messages_more[data-before]'),cursor=cursorNode?.getAttribute('data-before')||'';
- if(cursor&&!/^[1-9]\d{0,14}$/.test(cursor))throw Error('Telegram изменил указатель страницы. Сбор остановлен.');
+ const cursorNode=doc.querySelector('.js-messages_more[data-before],.tme_messages_more[data-before],.tgme_post_discussion [data-before]'),markupCursor=cursorNode?.getAttribute('data-before')||'';
+ if(markupCursor&&!/^[1-9]\d{0,14}$/.test(markupCursor))throw Error('Telegram изменил указатель страницы. Сбор остановлен.');
  const header=doc.querySelector('.js-header')?.textContent||'',countMatch=header.match(/([\d\s\u00a0]+)\s*(?:comments?|комментар|ответ)/i),total=countMatch?Number(countMatch[1].replace(/\s/g,'')):0;
  function bodyText(el){if(!el)return'';const copy=el.cloneNode(true);for(const n of copy.querySelectorAll('script,style,.js-reply_tpl,.tgme_widget_message_reply'))n.remove();for(const n of copy.querySelectorAll('br'))n.replaceWith(doc.createTextNode('\n'));for(const n of copy.querySelectorAll('img[alt]'))n.replaceWith(doc.createTextNode(n.getAttribute('alt')));return copy.textContent.trim()}
  const items=[];
@@ -40,16 +40,37 @@ function readWidget(html,meta,initial=true,Parser=root.DOMParser){
   const commentUrl=meta.url+'?comment='+messageId,identityStatus=authorId||username?'identified':'unresolved';
   items.push({platform:'telegram',user:username||name||'Автор без имени',username,authorId,displayName:name,identityStatus,key:authorId?'telegram:id:'+authorId:username?'telegram:user:'+username.toLowerCase():'telegram:unresolved:'+meta.shortcode+':'+messageId,profileUrl:username?'https://t.me/'+username:authorId?'tg://user?id='+authorId:'',text:text||(media?'[Комментарий с медиа без текста]':'[Комментарий без текста]'),id:'telegram:'+meta.shortcode+':'+messageId,isReply:!!parentId&&parentId!==topId,parentId,createdAt:message.querySelector('.tgme_widget_message_date time[datetime]')?.getAttribute('datetime')||'',url:commentUrl,sourceUrl:meta.url});
  }
- return{items,cursor,total,topId};
+ const ids=items.map(p=>BigInt(p.id.split(':').at(-1))),oldestId=ids.length?ids.reduce((a,b)=>a<b?a:b).toString():'',newestId=ids.length?ids.reduce((a,b)=>a>b?a:b).toString():'';
+ // Widget HTML can omit its "more" control even when earlier comments exist.
+ // Start the read endpoint at newest+1, then walk backwards until it returns an empty page.
+ const cursor=initial&&newestId?(BigInt(newestId)+1n).toString():markupCursor||oldestId;
+ return{items,cursor,total,topId,oldestId,newestId,exhausted:!items.length&&!markupCursor};
 }
 function applyPage(collection,existing,p){
  if(!p||!Array.isArray(p.items))throw Error('Неверный формат комментариев Telegram.');
  const c=structuredClone(collection);c.telegramSeen=c.telegramSeen||[];
- if(p.cursor&&(c.telegramSeen.includes(p.cursor)||c.telegramCursor&&BigInt(p.cursor)>=BigInt(c.telegramCursor)))throw Error('Telegram повторил страницу обсуждения. Полученные комментарии сохранены.');
+ const ids=p.items.map(item=>String(item.id||'').split(':').at(-1)).filter(id=>/^[1-9]\d{0,14}$/.test(id));
+ const fallback=ids.length?ids.reduce((a,b)=>BigInt(a)<BigInt(b)?a:b):'';
+ const cursor=p.cursor||fallback;
+ if(cursor&&(c.telegramSeen.includes(cursor)||c.telegramCursor&&BigInt(cursor)>=BigInt(c.telegramCursor)))throw Error('Telegram повторил страницу обсуждения. Полученные комментарии сохранены.');
+ const fetched=new Set(c.telegramFetchedIds||existing.map(item=>item.id));
  const seen=new Set(existing.map(p=>p.id)),items=existing.slice();
- for(const item of p.items){if(!item.id||item.platform!=='telegram')throw Error('Комментарий Telegram не содержит источника или ID.');if(!seen.has(item.id)&& (c.includeReplies||!item.isReply)){seen.add(item.id);items.push({...item,row:items.length+2});}}
- if(p.topId)c.telegramTopId=p.topId;c.telegramCursor=p.cursor||'';if(p.cursor)c.telegramSeen.push(p.cursor);if(p.total>0)c.total=Math.max(c.total,p.total);c.pages++;
- if(!p.cursor){c.status='done';c.finishedAt=new Date().toISOString();}return{collection:c,items};
+ for(const item of p.items){if(!item.id||item.platform!=='telegram')throw Error('Комментарий Telegram не содержит источника или ID.');fetched.add(item.id);if(!seen.has(item.id)&& (c.includeReplies||!item.isReply)){seen.add(item.id);items.push({...item,row:items.length+2});}}
+ c.telegramFetchedIds=[...fetched];c.telegramReadCount=fetched.size;c.telegramParserVersion='4.1.0';
+ if(p.topId)c.telegramTopId=p.topId;c.telegramCursor=cursor;if(cursor)c.telegramSeen.push(cursor);if(p.total>0)c.total=Math.max(c.total,p.total);c.pages++;
+ if(!cursor){
+  if(c.total>0&&fetched.size<c.total){c.status='partial';c.completeness='partial';delete c.finishedAt;c.lastError=`Получено ${fetched.size} из ${c.total}. Telegram не вернул более ранние комментарии. Выгрузка неполная; данные сохранены. Можно повторить продолжение позднее.`;}
+  else{c.status='done';c.completeness=c.total>0?'matches_counter':'unverified';c.finishedAt=new Date().toISOString();}
+ }else{c.status='running';c.completeness='in_progress';}
+ return{collection:c,items};
 }
-const api={post,readWidget,applyPage};root.TelegramCore=api;if(typeof module!=='undefined')module.exports=api;
+function recover(collection,items){
+ const c=structuredClone(collection);
+ if(c.meta?.platform!=='telegram'||c.telegramParserVersion==='4.1.0')return c;
+ c.telegramParserVersion='4.1.0';c.telegramFetchedIds=items.map(item=>item.id);c.telegramReadCount=new Set(c.telegramFetchedIds).size;
+ c.telegramCursor='';c.telegramSeen=[];c.status='paused';c.completeness='unverified';delete c.finishedAt;
+ c.lastError='Сборщик обновлён: можно продолжить проверку предыдущих страниц. Полученные комментарии сохранятся, дубли не добавятся.';
+ return c;
+}
+const api={post,readWidget,applyPage,recover};root.TelegramCore=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof self!=='undefined'?self:globalThis);
