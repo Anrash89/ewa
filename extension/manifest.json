@@ -1,11 +1,31 @@
 {
   "manifest_version": 3,
-  "name": "Десятка — комментарии Instagram",
-  "version": "3.0.0",
-  "description": "Собирает комментарии выбранного поста для anrash89.github.io/ewa/. Excel формируется на сайте. Cookies и пароли не передаются сайту.",
-  "permissions": ["scripting", "storage"],
-  "host_permissions": ["https://www.instagram.com/*"],
-  "background": {"service_worker": "background.js"},
-  "content_scripts": [{"matches": ["https://anrash89.github.io/ewa/*"], "js": ["bridge.js"], "run_at": "document_start"}],
-  "action": {"default_title": "Открыть Десятку"}
+  "name": "Десятка — комментарии Instagram и Telegram",
+  "version": "4.0.0",
+  "description": "Собирает комментарии Instagram и открытых Telegram-каналов в Excel для розыгрыша на anrash89.github.io/ewa/. База остаётся в вашем браузере.",
+  "permissions": [
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.instagram.com/*",
+    "https://t.me/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://anrash89.github.io/ewa/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_title": "Открыть Десятку"
+  }
 }

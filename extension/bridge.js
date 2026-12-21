@@ -12,5 +12,5 @@ if (location.origin === 'https://anrash89.github.io' && location.pathname.starts
       window.postMessage({source:'desyatka-extension-v2', id, ok:false, error:'Расширение обновилось или отключено. Обновите страницу сайта.'}, location.origin);
     }
   });
-  window.postMessage({source:'desyatka-extension-v2', ready:true, version:'3.0.0'}, location.origin);
+  window.postMessage({source:'desyatka-extension-v2', ready:true, version:'4.0.0'}, location.origin);
 }

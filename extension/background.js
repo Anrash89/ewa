@@ -1,5 +1,6 @@
 'use strict';
-const VERSION='3.0.0',STUDIO='https://anrash89.github.io/ewa/';
+if(typeof importScripts==='function')importScripts('telegram.js');
+const VERSION='4.0.0',STUDIO='https://anrash89.github.io/ewa/';
 function trusted(sender){try{const u=new URL(sender.url);return sender.frameId===0&&Number.isInteger(sender.tab?.id)&&u.origin==='https://anrash89.github.io'&&u.pathname.startsWith('/ewa/')}catch{return false}}
 function safePost(value){
  const u=new URL(value);
@@ -10,7 +11,7 @@ function safePost(value){
 }
 async function waitForTab(tabId){
  const deadline=Date.now()+18000;
- for(;;){const tab=await chrome.tabs.get(tabId);if(tab.status==='complete')return tab;if(Date.now()>deadline)throw Error('Instagram ещё загружается. Дождитесь загрузки и нажмите «Продолжить сбор».');await new Promise(r=>setTimeout(r,300));}
+ for(;;){const tab=await chrome.tabs.get(tabId);if(tab.status==='complete')return tab;if(Date.now()>deadline)throw Error('Страница ещё загружается. Дождитесь загрузки и нажмите «Продолжить сбор».');await new Promise(r=>setTimeout(r,300));}
 }
 async function pageFetch(params){
  // Executed in the selected Instagram tab. Authentication stays within Instagram.
@@ -49,10 +50,11 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
  (async()=>{
   const p=msg?.payload||{},key='ewa-session:'+sender.tab.id;
   if(msg.action==='open'){
-   const post=safePost(p.url),tabs=await chrome.tabs.query({url:'https://www.instagram.com/*'});
-   const existing=tabs.find(t=>{try{return new URL(t.url).origin==='https://www.instagram.com'&&new URL(t.url).pathname===new URL(post.url).pathname}catch{return false}});
-   const tab=existing||await chrome.tabs.create({url:post.url,active:false});
-   await chrome.storage.session.set({[key]:{tabId:tab.id,mediaId:post.mediaId,url:post.url}});
+   const telegram=/^https:\/\/(?:t\.me|www\.t\.me|telegram\.me)\//i.test(p.url||''),post=telegram?TelegramTransport.post(p.url):{...safePost(p.url),platform:'instagram'};
+   const targetUrl=post.widgetUrl||post.url,tabs=await chrome.tabs.query({url:telegram?'https://t.me/*':'https://www.instagram.com/*'});
+   const existing=tabs.find(t=>{try{return new URL(t.url).origin===new URL(targetUrl).origin&&new URL(t.url).pathname===new URL(targetUrl).pathname&&(!telegram||new URL(t.url).searchParams.get('discussion')==='1')}catch{return false}});
+   const tab=existing||await chrome.tabs.create({url:targetUrl,active:false});
+   await chrome.storage.session.set({[key]:{...post,tabId:tab.id,mediaId:post.mediaId,url:post.url}});
    await waitForTab(tab.id);return{ok:true,tabId:tab.id};
   }
   const session=(await chrome.storage.session.get(key))[key];
@@ -60,6 +62,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   if(msg.action==='focus'){await chrome.tabs.update(session.tabId,{active:true});return{ok:true};}
   if(msg.action!=='page')throw Error('Неизвестная команда сборщика.');
   if(p.tabId!==session.tabId||p.mediaId!==session.mediaId)throw Error('Ссылка изменилась. Запустите сбор выбранной публикации заново.');
+  if(session.platform==='telegram'){const result=await TelegramTransport.page(session,p.cursor||'');await chrome.storage.session.set({[key]:session});return result;}
   const tab=await waitForTab(session.tabId);
   if(!tab.url?.startsWith('https://www.instagram.com/'))throw Error('Вкладка Instagram закрыта или перешла на другой сайт.');
   let actual;try{actual=safePost(tab.url)}catch{throw Error('Откройте вкладку Instagram, завершите вход или проверку и вернитесь к выбранному посту.')}
